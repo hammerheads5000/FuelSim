@@ -1,6 +1,7 @@
 // https://github.com/hammerheads5000/FuelSim
 package frc.robot.util;
 
+import static edu.wpi.first.units.Units.Hertz;
 import static edu.wpi.first.units.Units.Meters;
 import static edu.wpi.first.units.Units.MetersPerSecond;
 import static edu.wpi.first.units.Units.Radians;
@@ -17,14 +18,15 @@ import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.networktables.StructArrayPublisher;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.Distance;
+import edu.wpi.first.units.measure.Frequency;
 import edu.wpi.first.units.measure.LinearVelocity;
-import edu.wpi.first.wpilibj.Timer;
 import java.util.ArrayList;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 public class FuelSim {
-    protected static final double PERIOD = 0.02; // sec
     protected static final Translation3d GRAVITY = new Translation3d(0, 0, -9.81); // m/s^2
     // Room temperature dry air density: https://en.wikipedia.org/wiki/Density_of_air#Dry_air
     protected static final double AIR_DENSITY = 1.2041; // kg/m^3
@@ -105,8 +107,8 @@ public class FuelSim {
             this(pos, new Translation3d());
         }
 
-        protected void update(boolean simulateAirResistance, int subticks) {
-            pos = pos.plus(vel.times(PERIOD / subticks));
+        protected void update(boolean simulateAirResistance, double physicsDeltaTime) {
+            pos = pos.plus(vel.times(physicsDeltaTime));
             if (pos.getZ() > FUEL_RADIUS) {
                 Translation3d Fg = GRAVITY.times(FUEL_MASS);
                 Translation3d Fd = new Translation3d();
@@ -119,14 +121,14 @@ public class FuelSim {
                 }
 
                 Translation3d accel = Fg.plus(Fd).div(FUEL_MASS);
-                vel = vel.plus(accel.times(PERIOD / subticks));
+                vel = vel.plus(accel.times(physicsDeltaTime));
             }
             if (Math.abs(vel.getZ()) < 0.05 && pos.getZ() <= FUEL_RADIUS + 0.03) {
                 vel = new Translation3d(vel.getX(), vel.getY(), 0);
-                vel = vel.times(1 - FRICTION * PERIOD / subticks);
+                vel = vel.times(1 - FRICTION * physicsDeltaTime);
                 // pos = new Translation3d(pos.getX(), pos.getY(), FUEL_RADIUS);
             }
-            handleFieldCollisions(subticks);
+            handleFieldCollisions(physicsDeltaTime);
         }
 
         protected void handleXZLineCollision(Translation3d lineStart, Translation3d lineEnd) {
@@ -154,7 +156,7 @@ public class FuelSim {
             vel = vel.minus(normal.times((1 + FIELD_COR) * vel.dot(normal)));
         }
 
-        protected void handleFieldCollisions(int subticks) {
+        protected void handleFieldCollisions(double physicsDeltaTime) {
             // floor and bumps
             for (int i = 0; i < FIELD_XZ_LINE_STARTS.length; i++) {
                 handleXZLineCollision(FIELD_XZ_LINE_STARTS[i], FIELD_XZ_LINE_ENDS[i]);
@@ -178,14 +180,14 @@ public class FuelSim {
             }
 
             // hubs
-            handleHubCollisions(Hub.BLUE_HUB, subticks);
-            handleHubCollisions(Hub.RED_HUB, subticks);
+            handleHubCollisions(Hub.BLUE_HUB, physicsDeltaTime);
+            handleHubCollisions(Hub.RED_HUB, physicsDeltaTime);
 
             handleTrenchCollisions();
         }
 
-        protected void handleHubCollisions(Hub hub, int subticks) {
-            hub.handleHubInteraction(this, subticks);
+        protected void handleHubCollisions(Hub hub, double physicsDeltaTime) {
+            hub.handleHubInteraction(this, physicsDeltaTime);
             hub.fuelCollideSide(this);
 
             double netCollision = hub.fuelHitNet(this);
@@ -320,9 +322,10 @@ public class FuelSim {
     protected double robotLength; // size along the robot's x axis
     protected double bumperHeight;
     protected ArrayList<SimIntake> intakes = new ArrayList<>();
-    protected int subticks = 5;
-    protected double loggingFreqHz = 10;
-    protected Timer loggingTimer = new Timer();
+    protected double physicsUpdateHz = 100;
+    protected double physicsUpdateDeltaTime = 1.0 / physicsUpdateHz;
+    protected double loggingFreqHz = 20;
+    protected ScheduledThreadPoolExecutor threadPool = new ScheduledThreadPoolExecutor(1);
 
     /**
      * Creates a new instance of FuelSim
@@ -406,7 +409,13 @@ public class FuelSim {
      */
     public void start() {
         running = true;
-        loggingTimer.restart();
+        threadPool.scheduleAtFixedRate(
+                this::updateSim,
+                (int) (1000.0 / physicsUpdateHz),
+                (int) (1000.0 / physicsUpdateHz),
+                TimeUnit.MILLISECONDS);
+        threadPool.scheduleAtFixedRate(
+                this::logFuels, (int) (1000.0 / loggingFreqHz), (int) (1000.0 / loggingFreqHz), TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -414,7 +423,7 @@ public class FuelSim {
      */
     public void stop() {
         running = false;
-        loggingTimer.stop();
+        threadPool.shutdown();
     }
 
     /** Enables accounting for drag force in physics step **/
@@ -423,20 +432,40 @@ public class FuelSim {
     }
 
     /**
-     * Sets the number of physics iterations per loop (0.02s)
-     * @param subticks physics iteration per loop (default: 5)
+     * Sets the physics update frequency. Will only take effect when start() is called.
+     * @param physicsUpdateFreqHz physics update frequency in hertz (default: 100 Hz)
      */
-    public void setSubticks(int subticks) {
-        this.subticks = subticks;
+    public void setPhysicsUpdateFreq(double physicsUpdateFreqHz) {
+        this.physicsUpdateHz = physicsUpdateFreqHz;
+        this.physicsUpdateDeltaTime = 1.0 / physicsUpdateFreqHz;
     }
 
     /**
-     * Sets the frequency to publish fuel translations to NetworkTables
-     * Used to improve performance in AdvantageScope
-     * @param loggingFreqHz update frequency in hertz
+     * Sets the frequency to publish fuel translations to NetworkTables.
+     * Used to improve performance in AdvantageScope.
+     * Will only take effect when start() is called.
+     * @param loggingFreqHz update frequency in hertz (default: 20 Hz)
      */
     public void setLoggingFrequency(double loggingFreqHz) {
         this.loggingFreqHz = loggingFreqHz;
+    }
+
+    /**
+     * Sets the physics update frequency. Will only take effect when start() is called.
+     * @param physicsUpdateFreqHz physics update frequency (default: 100 Hz)
+     */
+    public void setPhysicsUpdateFreq(Frequency physicsUpdateFreqHz) {
+        setPhysicsUpdateFreq(physicsUpdateFreqHz.in(Hertz));
+    }
+
+    /**
+     * Sets the frequency to publish fuel translations to NetworkTables.
+     * Used to improve performance in AdvantageScope.
+     * Will only take effect when start() is called.
+     * @param loggingFreq update frequency (default: 10 Hz)
+     */
+    public void setLoggingFrequency(Frequency loggingFreq) {
+        setLoggingFrequency(loggingFreq.in(Hertz));
     }
 
     /**
@@ -495,21 +524,15 @@ public class FuelSim {
      * Run the simulation forward 1 time step (0.02s)
      */
     public void stepSim() {
-        for (int i = 0; i < subticks; i++) {
-            for (Fuel fuel : fuels) {
-                fuel.update(this.simulateAirResistance, this.subticks);
-            }
-
-            handleFuelCollisions(fuels);
-
-            if (robotPoseSupplier != null) {
-                handleRobotCollisions(fuels);
-                handleIntakes(fuels);
-            }
+        for (Fuel fuel : fuels) {
+            fuel.update(this.simulateAirResistance, this.physicsUpdateDeltaTime);
         }
 
-        if (loggingTimer.advanceIfElapsed(1.0 / loggingFreqHz)) {
-            logFuels();
+        handleFuelCollisions(fuels);
+
+        if (robotPoseSupplier != null) {
+            handleRobotCollisions(fuels);
+            handleIntakes(fuels);
         }
     }
 
@@ -793,18 +816,18 @@ public class FuelSim {
             this.exitVelXMult = exitVelXMult;
         }
 
-        protected void handleHubInteraction(Fuel fuel, int subticks) {
-            if (didFuelScore(fuel, subticks)) {
+        protected void handleHubInteraction(Fuel fuel, double physicsDeltaTime) {
+            if (didFuelScore(fuel, physicsDeltaTime)) {
                 fuel.pos = exit;
                 fuel.vel = getDispersalVelocity();
                 score++;
             }
         }
 
-        protected boolean didFuelScore(Fuel fuel, int subticks) {
+        protected boolean didFuelScore(Fuel fuel, double physicsDeltaTime) {
             return fuel.pos.toTranslation2d().getDistance(center) <= ENTRY_RADIUS
                     && fuel.pos.getZ() <= ENTRY_HEIGHT
-                    && fuel.pos.minus(fuel.vel.times(PERIOD / subticks)).getZ() > ENTRY_HEIGHT;
+                    && fuel.pos.minus(fuel.vel.times(physicsDeltaTime)).getZ() > ENTRY_HEIGHT;
         }
 
         protected Translation3d getDispersalVelocity() {
