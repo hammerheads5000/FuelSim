@@ -18,6 +18,7 @@ import edu.wpi.first.networktables.StructArrayPublisher;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.Distance;
 import edu.wpi.first.units.measure.LinearVelocity;
+import edu.wpi.first.wpilibj.Timer;
 import java.util.ArrayList;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -319,6 +320,8 @@ public class FuelSim {
     protected double bumperHeight;
     protected ArrayList<SimIntake> intakes = new ArrayList<>();
     protected int subticks = 5;
+    protected double loggingFreqHz = 10;
+    protected Timer loggingTimer = new Timer();
 
     /**
      * Creates a new instance of FuelSim
@@ -402,6 +405,7 @@ public class FuelSim {
      */
     public void start() {
         running = true;
+        loggingTimer.restart();
     }
 
     /**
@@ -409,6 +413,7 @@ public class FuelSim {
      */
     public void stop() {
         running = false;
+        loggingTimer.stop();
     }
 
     /** Enables accounting for drag force in physics step **/
@@ -418,10 +423,19 @@ public class FuelSim {
 
     /**
      * Sets the number of physics iterations per loop (0.02s)
-     * @param subticks
+     * @param subticks physics iteration per loop (default: 5)
      */
     public void setSubticks(int subticks) {
         this.subticks = subticks;
+    }
+
+    /**
+     * Sets the frequency to publish fuel translations to NetworkTables
+     * Used to improve performance in AdvantageScope
+     * @param loggingFreqHz update frequency in hertz
+     */
+    public void setLoggingFrequency(double loggingFreqHz) {
+        this.loggingFreqHz = loggingFreqHz;
     }
 
     /**
@@ -493,7 +507,9 @@ public class FuelSim {
             }
         }
 
-        logFuels();
+        if (loggingTimer.advanceIfElapsed(1.0 / loggingFreqHz)) {
+            logFuels();
+        }
     }
 
     /**
