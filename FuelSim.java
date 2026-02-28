@@ -266,6 +266,7 @@ public class FuelSim {
 
     @SuppressWarnings("unchecked")
     protected final ArrayList<Fuel>[][] grid = new ArrayList[GRID_COLS][GRID_ROWS];
+
     private final ArrayList<ArrayList<Fuel>> activeCells = new ArrayList<>();
 
     protected void handleFuelCollisions(ArrayList<Fuel> fuels) {
@@ -283,7 +284,7 @@ public class FuelSim {
             if (col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS) {
                 grid[col][row].add(fuel);
                 if (grid[col][row].size() == 1) {
-                   activeCells.add(grid[col][row]);
+                    activeCells.add(grid[col][row]);
                 }
             }
         }
@@ -716,8 +717,14 @@ public class FuelSim {
      * @param intakeCallback Function to call when a fuel is intaked
      */
     public void registerIntake(
-            Distance xMin, Distance xMax, Distance yMin, Distance yMax, BooleanSupplier ableToIntake, Runnable intakeCallback) {
-        registerIntake(xMin.in(Meters), xMax.in(Meters), yMin.in(Meters), yMax.in(Meters), ableToIntake, intakeCallback);
+            Distance xMin,
+            Distance xMax,
+            Distance yMin,
+            Distance yMax,
+            BooleanSupplier ableToIntake,
+            Runnable intakeCallback) {
+        registerIntake(
+                xMin.in(Meters), xMax.in(Meters), yMin.in(Meters), yMax.in(Meters), ableToIntake, intakeCallback);
     }
 
     /**
@@ -728,7 +735,8 @@ public class FuelSim {
      * @param yMax Maximum y position for the bounding box
      * @param ableToIntake Should a return a boolean whether the intake is active
      */
-    public void registerIntake(Distance xMin, Distance xMax, Distance yMin, Distance yMax, BooleanSupplier ableToIntake) {
+    public void registerIntake(
+            Distance xMin, Distance xMax, Distance yMin, Distance yMax, BooleanSupplier ableToIntake) {
         registerIntake(xMin.in(Meters), xMax.in(Meters), yMin.in(Meters), yMax.in(Meters), ableToIntake);
     }
 
